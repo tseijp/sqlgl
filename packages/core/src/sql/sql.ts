@@ -1,32 +1,33 @@
-import { Column } from '../column'
-import { Table } from '../table'
-
-export interface SQL<T = unknown> {}
-
-export type SQLChunk =
-        | string //
-        | SQLChunk[]
-        | Placeholder
-        | SQL
-        | Column
-        | Table
-
-export type Encoder = {}
-
-export interface Placeholder {}
-
-export const sql = () => {}
-
-export const empty = () => {}
-
-export const fromList = (list: SQLChunk[]) => {}
-
-export const raw = (str: string) => {}
-
-export const join = (chunks: SQLChunk[], separator?: SQLChunk) => {}
-
-export const identifier = (value: string) => {}
-
-export const placeholder = (name: string) => {}
-
-export const param = <T>(value: T, encoder?: Encoder) => {}
+import { lift, makeExpr } from '../column'
+import { KIND_BINARY, KIND_LOGICAL, KIND_NOT, KIND_AGG, KIND_FUNC, OP_EQ, OP_NE, OP_LT, OP_GT, OP_LTE, OP_GTE } from '../utils/const'
+const cond = (op: string, left: any, right: any) => makeExpr({ kind: KIND_BINARY, op, left: lift(left), right: lift(right) })
+const logical = (op: 'and' | 'or', list: any[]) => makeExpr({ kind: KIND_LOGICAL, op, list: list.filter(Boolean) })
+export const eq = (l: any, r: any) => cond(OP_EQ, l, r)
+export const ne = (l: any, r: any) => cond(OP_NE, l, r)
+export const lt = (l: any, r: any) => cond(OP_LT, l, r)
+export const gt = (l: any, r: any) => cond(OP_GT, l, r)
+export const lte = (l: any, r: any) => cond(OP_LTE, l, r)
+export const gte = (l: any, r: any) => cond(OP_GTE, l, r)
+export const and = (...list: any[]) => logical('and', list)
+export const or = (...list: any[]) => logical('or', list)
+export const not = (node: any) => makeExpr({ kind: KIND_NOT, node: lift(node) })
+const agg = (name: 'sum' | 'avg' | 'count' | 'min' | 'max', node: any) => makeExpr({ kind: KIND_AGG, name, node: lift(node) })
+export const sum = (node: any) => agg('sum', node)
+export const avg = (node: any) => agg('avg', node)
+export const count = (node?: any) => agg('count', node ?? { kind: 'lit', value: 1 })
+export const min = (node: any) => agg('min', node)
+export const max = (node: any) => agg('max', node)
+const func = (name: string, args: any[]) => makeExpr({ kind: KIND_FUNC, name, args: args.map(lift) })
+export const distance = (a: any, b: any) => func('distance', [a, b])
+export const length = (a: any) => func('length', [a])
+export const normalize = (a: any) => func('normalize', [a])
+export const dot = (a: any, b: any) => func('dot', [a, b])
+export const cross = (a: any, b: any) => func('cross', [a, b])
+export const abs = (a: any) => func('abs', [a])
+export const sign = (a: any) => func('sign', [a])
+export const fract = (a: any) => func('fract', [a])
+export const floor = (a: any) => func('floor', [a])
+export const min2 = (a: any, b: any) => func('min', [a, b])
+export const max2 = (a: any, b: any) => func('max', [a, b])
+export const clamp = (a: any, b: any, c: any) => func('clamp', [a, b, c])
+export const mix = (a: any, b: any, c: any) => func('mix', [a, b, c])
