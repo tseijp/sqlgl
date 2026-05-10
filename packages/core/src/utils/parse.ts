@@ -252,43 +252,33 @@ const evaluateSubqueryValues = (env: ParseEnv, sub: SelectAst, outerKey?: string
         const fromKey = sub.from.alias || sub.from.name
         const sameAsOuter = outerKey === fromKey
         const restoreFrom = env.rowIndex[fromKey]
-        if (sub.joins.length === 0 && !sameAsOuter) {
+        const accumulateBody = () => {
+                aggs.forEach((ag) => accumulateAggregate(env, ag))
+                captureProjections()
+        }
+        const guardedBody = () => {
+                if (sub.where) tsl.If(evalExpr(env, sub.where), accumulateBody)
+                else accumulateBody()
+        }
+        const loopFrom = (cb: () => void) => {
+                if (sameAsOuter) return cb()
                 tsl.Loop(sub.from.maxRows, ({ i }: any) => {
                         env.rowIndex[fromKey] = i
                         const a = aliveCell(env, sub.from, i)
-                        tsl.If(a.x.equal(tsl.float(1)), () => {
-                                const body = () => {
-                                        aggs.forEach((ag) => accumulateAggregate(env, ag))
-                                        captureProjections()
-                                }
-                                if (sub.where) tsl.If(evalExpr(env, sub.where), body)
-                                else body()
-                        })
+                        tsl.If(a.x.equal(tsl.float(1)), cb)
                 })
-        } else if (sub.joins.length > 0) {
+        }
+        const loopJoin = (cb: () => void) => {
+                if (sub.joins.length === 0) return cb()
                 const j = sub.joins[0].table
                 const jKey = j.alias || j.name
                 tsl.Loop(j.maxRows, ({ i }: any) => {
                         env.rowIndex[jKey] = i
                         const a = aliveCell(env, j, i)
-                        tsl.If(a.x.equal(tsl.float(1)).and(evalExpr(env, sub.joins[0].on)), () => {
-                                const body = () => {
-                                        aggs.forEach((ag) => accumulateAggregate(env, ag))
-                                        captureProjections()
-                                }
-                                if (sub.where) tsl.If(evalExpr(env, sub.where), body)
-                                else body()
-                        })
+                        tsl.If(a.x.equal(tsl.float(1)).and(evalExpr(env, sub.joins[0].on)), cb)
                 })
-                delete env.rowIndex[jKey]
-        } else {
-                const body = () => {
-                        aggs.forEach((ag) => accumulateAggregate(env, ag))
-                        captureProjections()
-                }
-                if (sub.where) tsl.If(evalExpr(env, sub.where), body)
-                else body()
         }
+        loopFrom(() => loopJoin(guardedBody))
         env.rowIndex[fromKey] = restoreFrom
         aggs.forEach((a) => finalizeAggregate(env, a))
         const values: Record<string, any> = {}
