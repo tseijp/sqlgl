@@ -77,7 +77,7 @@ export const db: Db = (() => {
                 insertOffsets[name] = next
                 return cur
         }
-        const env = () => ({ tsl, runtime: runtime as any, rowIndex: {}, scope: {}, subqueryValues: {} })
+        const env = () => ({ tsl, runtime: runtime as any })
         const dispatch = async (node: any) => {
                 if (!node) return
                 if (activeTx) return void activeTx.queue.push(node)
