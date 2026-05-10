@@ -228,30 +228,32 @@ const inferProjType = (node: any): string => {
         return 'float'
 }
 const aggValueOf = (a: any) => a.var
-const evaluateSubqueryValues = (env: ParseEnv, sub: SelectAst, outerKey?: string): Record<string, any> => {
+interface SubqueryEval {
+        values: Record<string, any>
+        matched: any
+}
+const evaluateSubqueryValues = (env: ParseEnv, sub: SelectAst, outerKey?: string): SubqueryEval => {
         const tsl = env.tsl
         const aggs = collectAggregates([], sub.projection)
         env.scope.aggregates = aggs
         initAggregates(env, aggs)
         const projKeys = Object.keys(sub.projection)
-        const projTypes: Record<string, string> = {}
         const projVars: Record<string, any> = {}
         const projIsAgg: Record<string, boolean> = {}
-        const aggKey = new Map<any, string>()
         for (const k of projKeys) {
                 const node = sub.projection[k]
                 const type = inferProjType(node)
-                projTypes[k] = type
                 projIsAgg[k] = node?.kind === KIND_AGG
-                if (projIsAgg[k]) aggKey.set(node, k)
-                else projVars[k] = aggInitNode(env, type, 'sum').toVar()
+                if (!projIsAgg[k]) projVars[k] = aggInitNode(env, type, 'sum').toVar()
         }
+        const matched = tsl.float(0).toVar()
         const captureProjections = () => {
+                matched.assign(tsl.float(1))
                 for (const k of projKeys) if (!projIsAgg[k]) projVars[k].assign(evalExpr(env, sub.projection[k]))
         }
         const fromKey = sub.from.alias || sub.from.name
         const sameAsOuter = outerKey === fromKey
-        const restoreFrom = env.rowIndex[fromKey]
+        const outerSnapshot: Record<string, any> = { ...env.rowIndex }
         const accumulateBody = () => {
                 aggs.forEach((ag) => accumulateAggregate(env, ag))
                 captureProjections()
@@ -279,7 +281,8 @@ const evaluateSubqueryValues = (env: ParseEnv, sub: SelectAst, outerKey?: string
                 })
         }
         loopFrom(() => loopJoin(guardedBody))
-        env.rowIndex[fromKey] = restoreFrom
+        for (const k of Object.keys(env.rowIndex)) if (!(k in outerSnapshot)) delete env.rowIndex[k]
+        for (const k of Object.keys(outerSnapshot)) env.rowIndex[k] = outerSnapshot[k]
         aggs.forEach((a) => finalizeAggregate(env, a))
         const values: Record<string, any> = {}
         for (const k of projKeys) {
@@ -289,7 +292,7 @@ const evaluateSubqueryValues = (env: ParseEnv, sub: SelectAst, outerKey?: string
                 } else values[k] = projVars[k]
         }
         env.scope.aggregates = []
-        return values
+        return { values, matched }
 }
 const buildSelect = (env: ParseEnv, ast: SelectAst) => {
         const tsl = env.tsl
@@ -352,9 +355,9 @@ const buildUpdate = (env: ParseEnv, ast: UpdateAst) => {
                         writeSet(env, ast)
                 }
                 if (subAst) {
-                        const values = evaluateSubqueryValues(env, subAst, fromKey)
-                        env.subqueryValues[ast.from?.alias || subAst.as || 'sub'] = values
-                        inner()
+                        const result = evaluateSubqueryValues(env, subAst, fromKey)
+                        env.subqueryValues[ast.from?.alias || subAst.as || 'sub'] = result.values
+                        tsl.If(result.matched.equal(tsl.float(1)), inner)
                 } else if (joinTable) {
                         const jKey = joinTable.alias || joinTable.name
                         tsl.Loop(joinTable.maxRows, ({ i }: any) => {
@@ -381,9 +384,9 @@ const buildDelete = (env: ParseEnv, ast: DeleteAst) => {
                         aliveCell(env, ast.target, tsl.instanceIndex).x.assign(tsl.float(0))
                 }
                 if (subAst) {
-                        const values = evaluateSubqueryValues(env, subAst, fromKey)
-                        env.subqueryValues[(ast.from as any)?.alias || subAst.as || 'sub'] = values
-                        inner()
+                        const result = evaluateSubqueryValues(env, subAst, fromKey)
+                        env.subqueryValues[(ast.from as any)?.alias || subAst.as || 'sub'] = result.values
+                        tsl.If(result.matched.equal(tsl.float(1)), inner)
                 } else if (joinTable) {
                         const jKey = joinTable.alias || joinTable.name
                         tsl.Loop(joinTable.maxRows, ({ i }: any) => {
