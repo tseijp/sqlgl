@@ -1,0 +1,19 @@
+{
+        "name": "@sqlgl/root",
+        "author": "tseijp",
+        "version": "0.1.0",
+        "license": "MIT",
+        "private": true,
+        "sideEffects": false,
+        "scripts": {
+                "dev": "cd examples/docs && npm run start",
+                "build": "cd examples/docs && npm run build",
+                "deploy": "cd examples/docs && npm run deploy",
+                "preview": "cd examples/docs && npm run preview",
+                "tsup": "cd packages/core && npx tsup && npx tsc -p tsconfig2.json"
+        },
+        "workspaces": [
+                "examples/**/*",
+                "packages/**/*"
+        ]
+}

@@ -1,0 +1,239 @@
+---
+sidebar_position: 2
+---
+
+# Introduction
+
+## 1. Hello Particles — 最小例
+
+```ts
+import { db, table, pk } from 'sqlgl'
+import { float, vec3, vec4 } from 'three/node'
+
+const particles = table('particles', {
+        id: pk(),
+        position: vec3(),
+        color: vec4(),
+        lifetime: float(),
+})
+
+await db
+        .insert(particles)
+        .values(
+                Array.from({ length: 1000 }, () => ({
+                        position: [Math.random(), Math.random(), Math.random()],
+                        color: [Math.random(), Math.random(), Math.random(), 1],
+                        lifetime: Math.random(),
+                })),
+        )
+        .execute()
+
+const alive = await db //
+        .select({ position: particles.position, color: particles.color })
+        .from(particles)
+        .where(gt(particles.lifetime, 0))
+        .execute()
+```
+
+## 2. Falling Snow — 時間発展する UPDATE
+
+```ts
+import { db, table, pk } from 'sqlgl'
+import { float, vec3, vec4 } from 'three/node'
+
+const snow = table('snow', {
+        id: pk(),
+        position: vec2(),
+        velocity: vec2(),
+})
+
+await db
+        .insert(snow)
+        .values(
+                Array.from({ length: 10000 }, () => ({
+                        position: [Math.random(), Math.random()],
+                        velocity: [0, -Math.random() * 2 - 1],
+                })),
+        )
+        .execute()
+
+const tick = (dt = 0) => {
+        return db.transaction(async (tx) => {
+                await tx
+                        .update(snow)
+                        .set({ position: snow.position.add(snow.velocity.mul(dt)) })
+                        .execute()
+                await tx
+                        .update(snow)
+                        .set({ position: snow.position.y.assign(1) })
+                        .where(lt(snow.position.y, 0))
+                        .execute()
+        })
+}
+```
+
+## 3. Boids — JOIN による近傍探索
+
+```ts
+import { db, table, pk } from 'sqlgl'
+import { float, vec3, vec4, avg } from 'three/node'
+
+const boids = table('boids', {
+        id: pk(),
+        position: vec3(),
+        velocity: vec3(),
+})
+
+const tick = (dt = 0) => {
+        const neighbors = db
+                .select({
+                        self: boids.id,
+                        avgVel: avg(boids.as('p2').velocity),
+                })
+                .from(boids)
+                .innerJoin(boids, lt(distance(boids.position, neighbors.as('p2').position), 5))
+                .where(ne(boids.id, neighbors.as('p2').id))
+                .groupBy(boids.id)
+                .as('neighbors')
+        await db
+                .update(boids)
+                .set({ velocity: boids.velocity.add(neighbors.avgVel.sub(boids.velocity).mul(0.1)) })
+                .from(neighbors)
+                .where(eq(boids.id, neighbors.self))
+                .execute()
+}
+```
+
+## 4. Cellular Automata — Conway's Game of Life
+
+```ts
+import { db, pk, table } from 'sqlgl'
+import { bool, int } from 'three/node'
+
+const cells = table('cells', {
+        x: pk(int()),
+        y: pk(int()),
+        alive: bool(),
+})
+
+const tick = async () => {
+        const neighbors = db
+                .select({
+                        x: cells.x,
+                        y: cells.y,
+                        aliveNeighbors: sum(cells.as('c2').alive.cast(int())),
+                })
+                .from(cells)
+                .as('next')
+        await db
+                .update(cells)
+                .set({ alive: next.nextAlive })
+                .from(next)
+                .where(and(eq(cells.x, neighbors.x), eq(cells.y, neighbors.y)))
+                .execute()
+}
+```
+
+### 5. Game
+
+```tsx
+import { table, pk, db } from 'sqlgl'
+
+const hiyoko = table('hiyoko', {
+        id: pk(),
+        position: vec3(),
+        smoothed: vec3(),
+        size: int(),
+        alive: bool(),
+})
+
+const feed = table('feed', {
+        id: pk(),
+        position: vec3(),
+        alive: bool(),
+})
+
+const nearetFeed = db
+        .select({
+                hiyokoId: hiyoko.id,
+                feedPos: feed.position,
+        })
+        .from(hiyoko)
+        .innerJoin(feed, lt(distance(hiyoko.position, feed.position), 5))
+        .where(eq(hiyoko.alive, true))
+        .groupBy(hiyoko.id)
+        .as('nearestFeed')
+
+const seekFeed = async () => {
+        await db
+                .update(hiyoko) //
+                .set({
+                        smoothed: normalize(nearestFeed.feedPos.sub(hiyoko.position)).mul(0.1).add(hiyoko.smoothed.mul(0.9)),
+                        position: ivec3(smoothPos),
+                })
+                .from(nearestFeed)
+                .where(eq(hiyoko.id, nearestFeed.hiyokoId))
+                .execute()
+}
+
+const eatFeed = () => {
+        const eaten = db
+                .select({
+                        hiyokoId: hiyoko.id,
+                        feedId: feed.id,
+                })
+                .from(hiyoko)
+                .innerJoin(feed, lt(distance(hiyoko.position, feed.position), 0.5))
+                .where(and(eq(hiyoko.alive, true), eq(feed.alive, true)))
+                .as('eaten')
+        await db.transaction(async (tx) => {
+                await tx
+                        .update(hiyoko)
+                        .set({ size: hiyoko.size.add(1) })
+                        .from(eaten)
+                        .where(eq(hiyoko.id, eaten.hiyokoId))
+                        .execute()
+                await tx //
+                        .delete(feed)
+                        .from(eaten)
+                        .where(eq(feed.id, eaten.feedId))
+                        .execute()
+        })
+}
+
+const dropFeed = async (cx = 0, cz: 0) => {
+        await db
+                .insert(feed)
+                .values([
+                        {
+                                position: [cx + Math.random() * 10 - 5, 0, cz + Math.random() * 10 - 5],
+                                alive: true,
+                        },
+                ])
+                .execute()
+}
+
+const tick = async (dt = 0) => {
+        await db.transaction(async (tx) => {
+                await seekFeed()
+                await eatFeed()
+        })
+}
+
+const visibleHiyoko = db //
+        .select({ position: hiyoko.smoothPos, size: hiyoko.size })
+        .from(hiyoko)
+        .where(eq(hiyoko.alive, true))
+        .as('visibleHiyoko')
+
+const visibleFeed = db //
+        .select({ position: feed.position })
+        .from(feed)
+        .where(eq(feed.alive, true))
+        .as('visibleFeed')
+
+<instancedMesh>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial vertexColors />
+</instancedMesh>
+```

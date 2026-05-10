@@ -1,0 +1,12 @@
+tseijp:
+        name: tseijp
+        title: maintainer
+        url: https://tsei.jp
+        image_url: https://github.com/tseijp.png
+        page:
+                # customize the url of the author page at /blog/authors/<permalink>
+                permalink: '/all-tseijp-articles'
+        socials:
+                x: tseijp
+                linkedin: tseijp
+                github: tseijp
